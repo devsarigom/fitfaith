@@ -20,6 +20,8 @@
  * Reads are projections (projections.js), writes are whitelisted ops (ops.js) written through the
  * server's own sync path (`state.write`, the stamps of PUT /api/data). Every check is permissions.js,
  * read fresh on each request, and a member nobody may see answers 404, never 403. */
+import fs from 'node:fs';
+import path from 'node:path';
 import { OrgError } from './org-store.js';
 import { CATEGORY_IDS, cleanScopes, rank } from './scopes.js';
 import { summarize, project, customNames, progressPhotos } from './projections.js';
@@ -29,6 +31,40 @@ import { originFor } from '../origin.js';
 const DAY = 86400000;
 const isISO = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
 const UNDO_DAYS = 30;
+
+let catalogueCache = null;
+async function loadCatalogue() {
+  if (catalogueCache) return catalogueCache;
+  const candidates = [
+    path.resolve(process.cwd(), 'catalogue', 'exercises-data.js'),
+    path.resolve(process.cwd(), '..', 'frontend', 'src', 'lib', 'exercises-data.js')
+  ];
+  const exPath = candidates.find(p => fs.existsSync(p));
+  if (!exPath) return [];
+  const { EXDB } = await import('file://' + exPath.replace(/\\/g, '/'));
+  const i18nCandidates = [
+    path.resolve(process.cwd(), 'catalogue', 'pt-BR.json'),
+    path.resolve(process.cwd(), '..', 'catalogue', 'i18n', 'pt-BR.json')
+  ];
+  const i18nPath = i18nCandidates.find(p => fs.existsSync(p));
+  const pt = i18nPath ? JSON.parse(fs.readFileSync(i18nPath, 'utf8')) : {};
+  catalogueCache = EXDB.map(ex => {
+    const tr = pt[ex.id];
+    return {
+      id: ex.id,
+      name: ex.n,
+      namePt: tr?.name || null,
+      instructionsPt: tr?.instructions || null,
+      bodyPart: ex.bp,
+      equipment: ex.eq,
+      target: ex.tg,
+      mainGroup: ex.mg,
+      secondaryMuscles: ex.sm || [],
+      category: ex.cat || null
+    };
+  });
+  return catalogueCache;
+}
 
 export function dashboardRoutes({ json, readBody, userById, audit, org, perms, log, budgets, notify, nutrition, state, origin, helpers, media = null }) {
   const { guard, nameOf, person, gymCard, pausedWhy, consentBody, text, idOf } = helpers;
@@ -464,6 +500,30 @@ export function dashboardRoutes({ json, readBody, userById, audit, org, perms, l
       const nut = levels.nutrition !== 'off' ? { status: nutrition ? nutrition.status(user.id) : 'not-linked' } : null;
       json(res, 200, { member: person(user.id), today, levels: cleanScopes(g.scopes, g.kind === 'lead' ? 'view' : 'apply'),
         ...project(state.read(user.id), levels, { today, nutrition: nut }), comments: [], suggestions: [], changes: [] });
+    }),
+
+    // Exercise catalogue for trainer integrations (e.g., Traingood).
+    'GET /api/trainer/catalogue': guard('trainer.list', async (req, res, user) => {
+      const roles = org.rolesOf(user.id);
+      const isTrainer = roles.freeTrainer || roles.staff.some(x => x.role === 'trainer' && org.activeGym(x.gymId));
+      if (!isTrainer) return json(res, 403, { error: 'trainer role required', code: 'not-trainer' });
+      const qs = query(req);
+      const q = (qs.get('q') || '').trim().toLowerCase();
+      const bp = (qs.get('bp') || '').trim().toLowerCase();
+      const eq = (qs.get('eq') || '').trim().toLowerCase();
+      const tg = (qs.get('tg') || '').trim().toLowerCase();
+      const cat = (qs.get('cat') || '').trim().toLowerCase();
+      const offset = Math.max(0, parseInt(qs.get('offset') || '0', 10) || 0);
+      const limitRaw = parseInt(qs.get('limit') || '0', 10) || 0;
+      let list = await loadCatalogue();
+      if (q) list = list.filter(x => x.name.toLowerCase().includes(q) || (x.namePt && x.namePt.toLowerCase().includes(q)) || x.id === q);
+      if (bp) list = list.filter(x => (x.bodyPart || '').toLowerCase() === bp);
+      if (eq) list = list.filter(x => (x.equipment || '').toLowerCase() === eq);
+      if (tg) list = list.filter(x => (x.target || '').toLowerCase() === tg);
+      if (cat) list = list.filter(x => (x.category || '').toLowerCase() === cat);
+      const total = list.length;
+      const items = limitRaw > 0 ? list.slice(offset, offset + limitRaw) : list.slice(offset);
+      json(res, 200, { total, offset, count: items.length, exercises: items });
     }),
   };
 }

@@ -792,6 +792,21 @@ function sessionUser(tok) {
 function readSession(req) {
   return sessionOf(req)?.user || null;
 }
+const TRAINER_API_KEY = String(process.env.TRAINER_API_KEY || '').trim();
+const TRAINER_API_UID = String(process.env.TRAINER_API_UID || '').trim();
+function readTrainerSession(req) {
+  const cookieUser = readSession(req);
+  if (cookieUser) return cookieUser;
+  if (TRAINER_API_KEY.length < 16) return null;
+  const auth = String(req.headers.authorization || '');
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  const a = Buffer.from(token);
+  const b = Buffer.from(TRAINER_API_KEY);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  if (TRAINER_API_UID) return db.users.find(u => u.id === TRAINER_API_UID && !u.disabled) || null;
+  return db.users.find(u => !u.disabled && (org.rolesOf(u.id).freeTrainer || isAdmin(u))) || null;
+}
 // Guard for /api/admin/* — resolves the caller and 401/403s if they aren't an admin.
 function requireAdmin(req, res) {
   const user = readSession(req);
@@ -2367,7 +2382,7 @@ const trainerRolesOf = uid => {
   return { trainer: r.freeTrainer || r.staff.some(x => x.role === 'trainer' && org.activeGym(x.gymId)), lead: r.staff.some(x => x.role === 'lead' && org.activeGym(x.gymId)) };
 };
 const trainerApi = trainerRoutes({
-  json, readBody, readSession, requireAdmin, isAdmin, audit, origin: ORIGIN,
+  json, readBody, readSession: readTrainerSession, requireAdmin, isAdmin, audit, origin: ORIGIN,
   userById: id => db.users.find(u => u.id === id) || null,
   addressOf: req => limitAddress(req),
   org, perms, log: shareLog, budgets, codeGuard, on: () => TRAINERS, notify: trainerNotify, nutrition: NUTRITION

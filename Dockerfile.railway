@@ -25,6 +25,8 @@ COPY api/oidc ./oidc
 COPY api/integrations ./integrations
 COPY api/trainers ./trainers
 COPY api/sources ./sources
+COPY frontend/src/lib/exercises-data.js ./catalogue/exercises-data.js
+COPY catalogue/i18n/pt-BR.json ./catalogue/pt-BR.json
 
 COPY --from=frontend-build /app/frontend/dist /usr/share/nginx/html
 COPY catalogue/media/ /usr/share/nginx/html/exercise-media/
