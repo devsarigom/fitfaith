@@ -72,13 +72,14 @@ export function sortMembers(list, sort = 'attention', query = '', filter = 'all'
     : filter === 'inactive' ? has(m, 'inactive') || (m.summary?.lastWorkout === null)
     : true
   const last = m => m.summary?.lastWorkout || ''
+  const byName = (a, b) => String(a.member?.name || '').localeCompare(String(b.member?.name || ''))
   const by = {
-    name: (a, b) => String(a.member?.name || '').localeCompare(String(b.member?.name || '')),
+    name: byName,
     last: (a, b) => (last(a) < last(b) ? 1 : last(a) > last(b) ? -1 : 0),
     streak: (a, b) => (b.summary?.streak ?? -1) - (a.summary?.streak ?? -1),
     attention: (a, b) => attentionOf(b) - attentionOf(a) || (last(a) < last(b) ? -1 : last(a) > last(b) ? 1 : 0),
   }[sort] || (() => 0)
-  return list.filter(m => hit(m) && keep(m)).sort((a, b) => (!!a.paused - !!b.paused) || by(a, b) || by.name(a, b))
+  return list.filter(m => hit(m) && keep(m)).sort((a, b) => (!!a.paused - !!b.paused) || by(a, b) || byName(a, b))
 }
 
 /** One flag as a short pill: { kind, text, tone }. */
